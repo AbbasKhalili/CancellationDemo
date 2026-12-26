@@ -1,6 +1,20 @@
 @CancellationDemo_HostAddress = http://localhost:5143
 
-GET {{CancellationDemo_HostAddress}}/weatherforecast/
+GET {{CancellationDemo_HostAddress}}/api/jobs/42
+Accept: application/json
+
+###
+
+POST {{CancellationDemo_HostAddress}}/api/Payments
+Content-Type: application/json
+
+{
+  "amount": 100.00
+}
+
+###
+
+GET {{CancellationDemo_HostAddress}}/api/Payments/1
 Accept: application/json
 
 ###

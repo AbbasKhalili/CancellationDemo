@@ -54,58 +54,91 @@ Give clients these rules:
 ### Angular
 
 ```ts
+import { Component, OnDestroy } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
-import { timeout } from 'rxjs';
+import { Subject, Subscription, switchMap, timeout } from 'rxjs';
 
-// Unsubscribe aborts the HTTP request and closes the connection.
-private sub = this.http.get<JobReport>('/api/jobs/42').subscribe(r => { /* ... */ });
-
-ngOnDestroy(): void {
-  this.sub.unsubscribe();
+interface JobReport {
+  jobId: string;
+  status: string;
+  stepsDone: number;
+  elapsedMs: number;
 }
 
-// With a client-side time limit. timeout() unsubscribes, which aborts.
-this.http.get<JobReport>('/api/jobs/42')
-  .pipe(timeout(3000))
-  .subscribe({
-    next: r => { /* ... */ },
-    error: e => { /* timeout error */ }
-  });
+@Component({ selector: 'app-job', template: '' })
+export class JobComponent implements OnDestroy {
+  private sub?: Subscription;
+  private search$ = new Subject<string>();
 
-// switchMap cancels the old request when a new search starts.
-search$ = new Subject<string>();
-results$ = this.search$.pipe(switchMap(q => this.http.get('/api/search', { params: { q } })));
+  constructor(private http: HttpClient) {
+    // switchMap cancels the old request when a new search starts.
+    this.sub = this.search$
+      .pipe(switchMap(q => this.http.get('/api/search', { params: { q } })))
+      .subscribe(results => console.log(results));
+  }
+
+  load(id: string): void {
+    // With a client-side time limit. timeout() unsubscribes, which aborts.
+    this.http.get<JobReport>(`/api/jobs/${id}`)
+      .pipe(timeout(3000))
+      .subscribe({
+        next: r => console.log(r),
+        error: e => console.error(e)
+      });
+  }
+
+  ngOnDestroy(): void {
+    // Unsubscribe aborts the HTTP request and closes the connection.
+    this.sub?.unsubscribe();
+  }
+}
 ```
 
 ### React
 
-```ts
-import { useEffect } from 'react';
+```tsx
+import { useEffect, useState } from 'react';
 
-useEffect(() => {
-  const controller = new AbortController();
+interface JobReport {
+  jobId: string;
+  status: string;
+  stepsDone: number;
+  elapsedMs: number;
+}
 
-  (async () => {
-    try {
-      const res = await fetch(`/api/jobs/${id}`, { signal: controller.signal });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      setData(data);
-    } catch (e) {
-      if (e instanceof DOMException && e.name === 'AbortError') return; // expected
-      setError(String(e));
-    }
-  })();
+function JobView({ id }: { id: string }) {
+  const [data, setData] = useState<JobReport | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
-  return () => controller.abort(); // cancel when the screen closes or id changes
-}, [id]);
+  useEffect(() => {
+    const controller = new AbortController();
+
+    (async () => {
+      try {
+        const res = await fetch(`/api/jobs/${id}`, { signal: controller.signal });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        setData(await res.json());
+      } catch (e) {
+        if (e instanceof DOMException && e.name === 'AbortError') return; // expected
+        setError(String(e));
+      }
+    })();
+
+    return () => controller.abort(); // cancel when the screen closes or id changes
+  }, [id]);
+
+  if (error) return <p>{error}</p>;
+  return <pre>{data ? JSON.stringify(data) : 'Loading...'}</pre>;
+}
 ```
 
-With axios:
+With axios (same `JobReport` interface):
 
 ```ts
 const controller = new AbortController();
-axios.get(`/api/jobs/${id}`, { signal: controller.signal, timeout: 3000 });
+axios
+  .get<JobReport>(`/api/jobs/${id}`, { signal: controller.signal, timeout: 3000 })
+  .catch(e => console.error(e));
 // later: controller.abort();
 ```
 
@@ -114,22 +147,31 @@ axios.get(`/api/jobs/${id}`, { signal: controller.signal, timeout: 3000 });
 ```swift
 // URLSession: cancel() closes the connection.
 let task = URLSession.shared.dataTask(with: url) { data, response, error in
-    if (error is URLError) && (error as? URLError)?.code == .cancelled { return }
-    // ...
+    if let urlError = error as? URLError, urlError.code == .cancelled {
+        return // cancelled on purpose
+    }
+    if let error {
+        print("Request failed: \(error)")
+        return
+    }
+    guard let data else { return }
+    // use data
 }
 task.resume()
 task.cancel()
 
-// async/await: task cancellation cancels URLSession.shared.data(for:)
+// async/await: cancelling the Task cancels URLSession.shared.data(from:).
 let task = Task {
     do {
         let (data, _) = try await URLSession.shared.data(from: url)
         try Task.checkCancellation()
-        // ...
+        // use data
     } catch is CancellationError {
-        return
+        return // cancelled by Task.cancel()
+    } catch let urlError as URLError where urlError.code == .cancelled {
+        return // URLSession saw the cancellation
     } catch {
-        // ...
+        print("Request failed: \(error)")
     }
 }
 task.cancel()
@@ -143,18 +185,28 @@ task to `.task` so the system cancels it when the view goes away.
 ```kotlin
 // OkHttp: cancel() closes the connection.
 val call = client.newCall(request)
-call.enqueue(object : Callback { /* ... */ })
+call.enqueue(object : Callback {
+    override fun onFailure(call: Call, e: IOException) {
+        // Cancelled calls arrive here too. Check call.isCanceled().
+    }
+
+    override fun onResponse(call: Call, response: Response) {
+        response.use { res ->
+            // read the body
+        }
+    }
+})
 call.cancel()
 
 // Retrofit with coroutines: cancelling the coroutine cancels the HTTP call.
 viewModelScope.launch {
     try {
         val report = api.getJob("42")
-        // ...
+        // use report
     } catch (e: CancellationException) {
         throw e // never swallow cancellation
     } catch (e: Exception) {
-        // ...
+        // handle other errors
     }
 }
 // viewModelScope cancels when the ViewModel is cleared. Job.cancel() cancels earlier.

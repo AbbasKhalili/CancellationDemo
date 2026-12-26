@@ -2,19 +2,12 @@ using CancellationDemo.Services;
 using Microsoft.AspNetCore.Mvc;
 
 namespace CancellationDemo.Controllers;
-
 [ApiController]
 [Route("api/jobs")]
-public class JobsController : ControllerBase
+public class JobsController(IWorkService work, ILogger<JobsController> logger) : ControllerBase
 {
-    private readonly IWorkService _work;
-    private readonly ILogger<JobsController> _logger;
-
-    public JobsController(IWorkService work, ILogger<JobsController> logger)
-    {
-        _work = work;
-        _logger = logger;
-    }
+    private readonly IWorkService _work = work;
+    private readonly ILogger<JobsController> _logger = logger;
 
     // GET /api/jobs/42?budgetMs=3000
     // The CancellationToken parameter is bound to HttpContext.RequestAborted.
