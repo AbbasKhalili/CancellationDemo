@@ -1,0 +1,6 @@
+@CancellationDemo_HostAddress = http://localhost:5143
+
+GET {{CancellationDemo_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###
